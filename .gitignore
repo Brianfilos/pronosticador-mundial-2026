@@ -1,0 +1,11 @@
+# Secretos: nunca subir la API key
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Streamlit / temporales
+st.log
