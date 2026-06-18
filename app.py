@@ -230,10 +230,38 @@ with tab_fixtures:
 
     for letter in sorted(by_group):
         teams = data.GROUPS[letter]
-        with st.expander(f"Grupo {letter}  —  " +
+        games_in_group = max(actual_standings[t]["played"] for t in teams)
+        label_extra = f" · Jornada {games_in_group}/3" if games_in_group > 0 else ""
+        with st.expander(f"Grupo {letter}{label_extra}  —  " +
                          " · ".join(team_label(t) for t in teams), expanded=(letter == "A")):
-            # Clasificación probable del grupo (de la simulación).
-            standings = sorted(
+
+            # Tabla real (cuando hay datos)
+            if games_in_group > 0:
+                real_sorted = sorted(
+                    teams,
+                    key=lambda t: (actual_standings[t]["pts"],
+                                   actual_standings[t]["gd"],
+                                   actual_standings[t]["gf"]),
+                    reverse=True,
+                )
+                real_rows = [{
+                    "Selección": team_label(t),
+                    "PJ": actual_standings[t]["played"],
+                    "G": actual_standings[t]["w"],
+                    "E": actual_standings[t]["d"],
+                    "P": actual_standings[t]["l"],
+                    "GF": actual_standings[t]["gf"],
+                    "GA": actual_standings[t]["ga"],
+                    "DG": actual_standings[t]["gd"],
+                    "Pts": actual_standings[t]["pts"],
+                } for t in real_sorted]
+                st.markdown("**📊 Clasificación real**")
+                rdf = pd.DataFrame(real_rows)
+                rdf.index = range(1, len(rdf) + 1)
+                st.table(rdf)
+
+            # Clasificación probable (simulación)
+            sim_sorted = sorted(
                 teams,
                 key=lambda t: (group_pos[t]["first"] + group_pos[t]["second"]),
                 reverse=True,
@@ -243,11 +271,11 @@ with tab_fixtures:
                 "1º": f"{group_pos[t]['first']*100:.0f}%",
                 "2º": f"{group_pos[t]['second']*100:.0f}%",
                 "Clasifica": f"{(group_pos[t]['first']+group_pos[t]['second']+group_pos[t]['third'])*100:.0f}%",
-            } for t in standings]
+            } for t in sim_sorted]
             sd = pd.DataFrame(srows)
             sd.index = range(1, len(sd) + 1)
-            st.markdown("**Clasificación más probable**  ·  "
-                        f"🥇 {team_label(standings[0])}  🥈 {team_label(standings[1])}")
+            st.markdown("**🔮 Pronóstico (simulación)**  ·  "
+                        f"🥇 {team_label(sim_sorted[0])}  🥈 {team_label(sim_sorted[1])}")
             st.table(sd)
             st.markdown("**Partidos**")
             st.table(_match_table(by_group[letter]))
