@@ -106,15 +106,15 @@ def _assign_thirds(third_groups):
 class _Sim:
     """Estado y lógica de una corrida de N torneos."""
 
-    def __init__(self, elos, n_sims, seed):
+    def __init__(self, elos, n_sims, seed, actual_standings=None):
         self.elos = elos
         self.n = n_sims
         self.rng = np.random.default_rng(seed)
         self.tables = _scorer_tables()
+        # actual_standings: {equipo: {pts, gd, gf, played}} — partidos ya jugados
+        self._actual = actual_standings or {}
         self.rounds = {k: {t: 0 for t in GROUPS_FLAT}
                        for k in ("r32", "r16", "qf", "sf", "final", "champion")}
-        # Posición de grupo: nº de veces que cada equipo termina 1º / 2º / 3º que
-        # clasifica (entre los 8 mejores terceros).
         self.group_pos = {t: [0, 0, 0] for t in GROUPS_FLAT}
         self.goal_total: dict[str, int] = {}
         self.golden_boot: dict[str, float] = {}
@@ -164,8 +164,26 @@ class _Sim:
         tally: dict[str, int] = {}
         winners, runners, thirds = {}, {}, []
         for letter, teams in GROUPS.items():
-            table = {t: [0, 0, 0] for t in teams}  # pts, dif. gol, goles favor
-            for i, j in _RR_PAIRS:
+            # Inicializa la tabla con los puntos/GD/GF reales ya acumulados.
+            # Si no hay datos reales, empieza en cero (comportamiento original).
+            table = {}
+            for t in teams:
+                act = self._actual.get(t, {})
+                table[t] = [act.get("pts", 0),
+                            act.get("gd", 0),
+                            act.get("gf", 0)]
+
+            # Jornadas ya jugadas en este grupo (0 = nada, 1 = jornada 1, …, 3 = todo)
+            played = max(
+                (self._actual.get(t, {}).get("played", 0) for t in teams),
+                default=0
+            )
+
+            # _RR_PAIRS: pares 0-1 = jornada 0, pares 2-3 = jornada 1, pares 4-5 = jornada 2
+            for pair_idx, (i, j) in enumerate(_RR_PAIRS):
+                matchday = pair_idx // 2
+                if matchday < played:
+                    continue  # partido ya jugado: usar datos reales, no simular
                 a, b = teams[i], teams[j]
                 ga, gb = self._goals(a, b, tally)
                 table[a][1] += ga - gb; table[a][2] += ga
@@ -176,6 +194,7 @@ class _Sim:
                     table[b][0] += 3
                 else:
                     table[a][0] += 1; table[b][0] += 1
+
             ranked = sorted(teams, key=lambda t: (table[t][0], table[t][1],
                                                   table[t][2], self.elos[t]),
                             reverse=True)
@@ -252,9 +271,10 @@ class _Sim:
                 "golden_boot": gb_prob, "group_pos": group_pos}
 
 
-def run_simulation(elos: dict, n_sims: int = 2000, seed: int = 42) -> dict:
+def run_simulation(elos: dict, n_sims: int = 2000, seed: int = 42,
+                   actual_standings: dict | None = None) -> dict:
     """Corre la simulación y devuelve probabilidades de ronda y de goleadores."""
-    return _Sim(elos, n_sims, seed).run()
+    return _Sim(elos, n_sims, seed, actual_standings).run()
 
 
 # ===========================================================================

@@ -20,6 +20,7 @@ import streamlit as st
 
 import data
 import odds as odds_mod
+import results as results_mod
 import scorers
 import sources
 from model import predict_match
@@ -41,9 +42,18 @@ def load_market(api_key: str):
     return odds_mod.fetch_champion_odds(api_key)
 
 
+@st.cache_data(ttl=3600, show_spinner="Trayendo clasificaciones reales…")
+def load_standings():
+    return results_mod.fetch_wc_standings()
+
+
 @st.cache_data(show_spinner="Simulando el torneo…")
-def cached_simulation(elo_items: tuple, n_sims: int, seed: int):
-    return run_simulation(dict(elo_items), n_sims=n_sims, seed=seed)
+def cached_simulation(elo_items: tuple, n_sims: int, seed: int,
+                      standings_key: tuple):
+    actual = {t: {"pts": pts, "gf": gf, "ga": ga, "played": played}
+              for t, pts, gf, ga, played in standings_key}
+    return run_simulation(dict(elo_items), n_sims=n_sims, seed=seed,
+                          actual_standings=actual)
 
 
 def team_label(name: str) -> str:
@@ -87,10 +97,21 @@ if api_key:
 champ_odds, odds_source = load_market(api_key)
 market_probs = odds_mod.implied_probs(champ_odds)
 
+# Clasificaciones reales de la fase de grupos
+actual_standings, standings_source = load_standings()
+standings_key = results_mod.standings_cache_key(actual_standings)
+
+games_played = max(v["played"] for v in actual_standings.values())
+if standings_source == "en vivo" and games_played > 0:
+    st.sidebar.success(f"Clasificaciones reales: **{games_played} jornadas** jugadas")
+else:
+    st.sidebar.caption("Clasificaciones: sin datos reales aún")
+
 st.sidebar.divider()
 if st.sidebar.button("🔄 Actualizar datos en vivo"):
     load_elo_raw.clear()
     load_market.clear()
+    load_standings.clear()
     st.rerun()
 
 # ---------------------------------------------------------------------------
@@ -103,12 +124,14 @@ st.caption(
 )
 
 with st.expander("📊 Estado de las fuentes de datos"):
-    cc = st.columns(5)
+    cc = st.columns(6)
     cc[0].metric("Elo", elo_source, f"{diag['elo']}/48 equipos")
     cc[1].metric("Ranking FIFA", "snapshot", f"{diag['fifa']}/48")
     cc[2].metric("Valor mercado", "snapshot", f"{diag['value']}/48")
     cc[3].metric("Forma", "en vivo" if diag["form"] else "n/d", f"{diag['form']}/48")
     cc[4].metric("Cuotas", odds_source, f"{len(champ_odds)} equipos")
+    cc[5].metric("Clasificaciones", standings_source,
+                 f"{games_played}/3 jornadas")
     st.caption(
         "Las fuentes sin dato para un equipo aportan de forma neutra (no inventan "
         "cifras). Ranking FIFA y valor de mercado usan snapshots editables en "
@@ -196,7 +219,7 @@ with tab_fixtures:
     st.caption("Favorito y probabilidad 1-X-2 de cada partido. Las eliminatorias "
                "usan el cuadro más probable según la simulación.")
 
-    sim = cached_simulation(elo_items, n_sims, int(seed))
+    sim = cached_simulation(elo_items, n_sims, int(seed), standings_key)
     group_pos = sim["group_pos"]
     group_preds = predict_group_stage(effective)
 
@@ -251,7 +274,7 @@ with tab_champ:
     st.subheader("¿Quién será campeón?")
     st.caption(f"{n_sims:,} simulaciones · anclaje al mercado: {w_market:.0%}")
 
-    sim = cached_simulation(elo_items, n_sims, int(seed))
+    sim = cached_simulation(elo_items, n_sims, int(seed), standings_key)
     reach = sim["reach"]
     model_champ = reach["champion"]
     blended = odds_mod.blend_champion(model_champ, market_probs, w_market)
@@ -291,7 +314,7 @@ with tab_scorers:
     st.caption("Goles repartidos entre los referentes de cada selección (editable "
                "en scorers.py).")
 
-    sim = cached_simulation(elo_items, n_sims, int(seed))
+    sim = cached_simulation(elo_items, n_sims, int(seed), standings_key)
     gb = sim["golden_boot"]
     exp = sim["scorers_exp"]
 
