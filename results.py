@@ -76,7 +76,16 @@ def fetch_wc_standings(timeout: int = 15) -> tuple[dict[str, dict], str]:
 
     matches_found = 0
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        headers = {
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/125.0.0.0 Safari/537.36"),
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+            "Origin": "https://www.espn.com",
+            "Referer": "https://www.espn.com/",
+        }
+        req = urllib.request.Request(url, headers=headers)
         raw = urllib.request.urlopen(req, timeout=timeout).read()
         data = json.loads(raw)
 
@@ -130,10 +139,9 @@ def fetch_wc_standings(timeout: int = 15) -> tuple[dict[str, dict], str]:
 
         if matches_found > 0:
             return standings, "en vivo"
-    except Exception:
-        pass
-
-    return {t: dict(_EMPTY) for t in ALL_TEAMS}, "vacío"
+        return standings, f"sin partidos ({len(data.get('events',[]))} eventos)"
+    except Exception as e:
+        return {t: dict(_EMPTY) for t in ALL_TEAMS}, f"error: {e}"
 
 
 def standings_cache_key(standings: dict[str, dict]) -> tuple:

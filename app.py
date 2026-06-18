@@ -105,7 +105,7 @@ games_played = max(v["played"] for v in actual_standings.values())
 if standings_source == "en vivo" and games_played > 0:
     st.sidebar.success(f"Clasificaciones reales: **{games_played} jornadas** jugadas")
 else:
-    st.sidebar.caption("Clasificaciones: sin datos reales aún")
+    st.sidebar.caption(f"Clasificaciones: {standings_source}")
 
 st.sidebar.divider()
 if st.sidebar.button("🔄 Actualizar datos en vivo"):
