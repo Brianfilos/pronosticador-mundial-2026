@@ -359,12 +359,12 @@ _ROUND_LABEL = {"r32": "Ronda de 32", "r16": "Octavos", "qf": "Cuartos",
                 "sf": "Semifinal", "third": "Tercer puesto", "final": "Final"}
 
 
-def predict_knockout(elos: dict, group_pos: dict) -> list[dict]:
-    """Los 32 partidos de eliminatorias del cuadro más probable, ya pronosticados.
+# Orden canónico de los nº de partido de la ronda de 32 (73..88).
+R32_MATCH_NOS = [no for no, _, _ in _R32]
 
-    Rellena cada llave con el equipo más probable según el Monte Carlo y va
-    haciendo avanzar al favorito de cada cruce.
-    """
+
+def _r32_from_modal(group_pos: dict) -> dict[int, tuple[str, str]]:
+    """Cruces de la ronda de 32 a partir del cuadro MÁS PROBABLE (simulación)."""
     winners, runners, third_by_group = _modal_qualifiers(group_pos)
     slot_assign = _assign_thirds(list(third_by_group))
     slot_team = {slot: third_by_group[g] for slot, g in slot_assign.items()}
@@ -377,9 +377,30 @@ def predict_knockout(elos: dict, group_pos: dict) -> list[dict]:
             return runners[ref]
         return slot_team[ref]
 
+    return {no: (resolve(sa), resolve(sb)) for no, sa, sb in _R32}
+
+
+def predict_knockout(elos: dict, group_pos: dict | None = None,
+                     real_r32: dict[int, tuple[str, str]] | None = None) -> list[dict]:
+    """Los 32 partidos de eliminatorias, ya pronosticados.
+
+    - Si se pasa ``real_r32`` (los cruces REALES de la ronda de 32, mapeados por
+      nº de partido 73..88), la llave parte de esos cruces reales.
+    - Si no, rellena la ronda de 32 con el cuadro más probable de la simulación
+      (necesita ``group_pos``).
+
+    A partir de ahí avanza el favorito de cada cruce hasta la final.
+    """
+    if real_r32:
+        r32_pairs = real_r32
+    elif group_pos is not None:
+        r32_pairs = _r32_from_modal(group_pos)
+    else:
+        raise ValueError("Hace falta group_pos (simulado) o real_r32 (real).")
+
     out, wins = [], {}
-    for no, sa, sb in _R32:
-        a, b = resolve(sa), resolve(sb)
+    for no in R32_MATCH_NOS:
+        a, b = r32_pairs[no]
         pred = _predict(elos, a, b)
         pred.update(no=no, stage=_ROUND_LABEL["r32"])
         out.append(pred)
@@ -405,3 +426,91 @@ def predict_knockout(elos: dict, group_pos: dict) -> list[dict]:
     out.append(pred)
     wins[no] = pred["favorite"]
     return out
+
+
+def predict_real_bracket(elos: dict, pairs: list[tuple[str, str]],
+                         results: dict[frozenset, str] | None = None) -> list[dict]:
+    """Pronostica TODO el cuadro real a partir de los 16 cruces de la ronda de 32.
+
+    'pairs' es la lista ORDENADA de 16 cruces (equipo_a, equipo_b) de arriba a
+    abajo: primero la mitad izquierda del cuadro (8) y luego la derecha (8). Se
+    emparejan adyacentes (1-2, 3-4, …) para reproducir el árbol tal cual se dibuja.
+
+    'results' permite FIJAR ganadores ya conocidos: {frozenset({a, b}): ganador}.
+    Para esos cruces se respeta el resultado real en vez del favorito del modelo.
+
+    Devuelve la lista de partidos (R32→Final + 3º puesto) con su pronóstico.
+    """
+    if len(pairs) != 16:
+        raise ValueError(f"Se necesitan 16 cruces, llegaron {len(pairs)}.")
+    results = results or {}
+    rounds = [("Ronda de 32", 73), ("Octavos", 89), ("Cuartos", 97),
+              ("Semifinal", 101), ("Final", 104)]
+    out: list[dict] = []
+    current = list(pairs)
+    sf_losers: list[str] = []
+    for label, base in rounds:
+        winners, preds_this = [], []
+        for k, (a, b) in enumerate(current):
+            pred = _predict(elos, a, b)
+            forced = results.get(frozenset((a, b)))
+            if forced in (a, b):
+                pred["favorite"] = forced
+                pred["real"] = True
+            pred.update(no=base + k, stage=label)
+            out.append(pred)
+            preds_this.append(pred)
+            winners.append(pred["favorite"])
+        if label == "Semifinal":
+            for pred in preds_this:
+                sf_losers.append(pred["team_b"] if pred["favorite"] == pred["team_a"]
+                                 else pred["team_a"])
+        if len(current) > 1:
+            current = [(winners[i], winners[i + 1]) for i in range(0, len(winners), 2)]
+    if len(sf_losers) == 2:
+        pred = _predict(elos, sf_losers[0], sf_losers[1])
+        pred.update(no=103, stage="Tercer puesto")
+        out.append(pred)
+    return out
+
+
+def parse_real_r32(text: str) -> dict[int, tuple[str, str]]:
+    """Lee los 16 cruces REALES de la ronda de 32 pegados como texto.
+
+    Acepta 16 líneas, una por partido, en el orden de los nº 73..88. Cada línea
+    enfrenta dos equipos con '-', 'vs' o 'v':
+        España - Uruguay
+        73 Brasil vs Senegal      (el nº inicial es opcional y se ignora)
+
+    Los nombres se resuelven en inglés o español (mismos alias que las cuotas).
+    Devuelve {nº_partido: (equipo_a, equipo_b)}. Lanza ValueError si una línea no
+    se entiende o un equipo no se reconoce.
+    """
+    from odds import match_team  # alias inglés/español -> nombre interno
+
+    pairs: dict[int, tuple[str, str]] = {}
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) != len(R32_MATCH_NOS):
+        raise ValueError(
+            f"Se esperaban {len(R32_MATCH_NOS)} líneas (una por cruce), "
+            f"llegaron {len(lines)}.")
+    for no, line in zip(R32_MATCH_NOS, lines):
+        body = line
+        parts0 = body.split(None, 1)  # quita un nº de partido inicial si lo hay
+        if parts0 and parts0[0].rstrip(".:)").isdigit() and len(parts0) == 2:
+            body = parts0[1]
+        sep = None
+        for cand in (" vs ", " v ", " - ", " – ", "-", "–", " vs.", " x "):
+            if cand in body:
+                sep = cand
+                break
+        if sep is None:
+            raise ValueError(f"No entiendo el cruce: «{line}» (usa 'Equipo A - Equipo B').")
+        left, right = body.split(sep, 1)
+        ta, tb = match_team(left.strip()), match_team(right.strip())
+        if not ta:
+            raise ValueError(f"Equipo no reconocido: «{left.strip()}».")
+        if not tb:
+            raise ValueError(f"Equipo no reconocido: «{right.strip()}».")
+        pairs[no] = (ta, tb)
+    return pairs

@@ -9,3 +9,4 @@ venv/
 
 # Streamlit / temporales
 st.log
+*.log

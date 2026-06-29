@@ -19,6 +19,9 @@ Los snapshots son EDITABLES y sirven de respaldo cuando una fuente no está viva
 
 from __future__ import annotations
 
+import json
+import urllib.request
+
 import numpy as np
 
 from data import TEAMS, FALLBACK_ELO
@@ -77,6 +80,88 @@ MARKET_VALUE = {
     "Haití": 45, "Uzbekistán": 45, "Nueva Zelanda": 40, "Catar": 35,
     "Panamá": 35, "Curazao": 35, "Irak": 30, "Jordania": 25,
 }
+
+
+# ---------------------------------------------------------------------------
+# Ranking FIFA EN VIVO (JSON no oficial de inside.fifa.com).
+# FIFA no publica una API oficial, pero su web lee el ranking de este endpoint.
+# Es frágil (puede cambiar de formato o de 'dateId'); ante cualquier fallo se
+# cae al snapshot FIFA_POINTS completo. 'genderId=1' = masculino.
+# ---------------------------------------------------------------------------
+FIFA_RANKING_URLS = [
+    "https://inside.fifa.com/api/ranking-overview?locale=en&dateId=ranking_20260619",
+    "https://inside.fifa.com/api/ranking-overview?locale=en",
+]
+
+# Nombres FIFA (inglés) que el alias de cuotas no resuelve por sí solo.
+_FIFA_EXTRA_ALIASES = {
+    "ir iran": "Irán", "korea republic": "Corea del Sur",
+    "korea dpr": None, "usa": "Estados Unidos", "china pr": None,
+    "côte d'ivoire": "Costa de Marfil", "cote d'ivoire": "Costa de Marfil",
+    "congo dr": "RD del Congo", "dr congo": "RD del Congo",
+    "czechia": "República Checa", "türkiye": "Turquía", "turkiye": "Turquía",
+    "cabo verde": "Cabo Verde", "curaçao": "Curazao",
+    "bosnia and herzegovina": "Bosnia y Herzegovina",
+}
+
+
+def _resolve_fifa_name(name: str) -> str | None:
+    """Nombre del ranking FIFA (inglés) -> clave interna en español."""
+    from odds import match_team  # reutiliza el mapa de alias de las cuotas
+    t = match_team(name)
+    if t:
+        return t
+    return _FIFA_EXTRA_ALIASES.get(name.strip().lower())
+
+
+def _find_ranking_items(obj) -> list[tuple[str, float]]:
+    """Recorre el JSON y saca pares (nombre, puntos) de forma tolerante al formato."""
+    found: list[tuple[str, float]] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            ri = o.get("rankingItem") if isinstance(o.get("rankingItem"), dict) else o
+            name = ri.get("name") or ri.get("teamName") or ri.get("countryName")
+            pts = (ri.get("totalPoints") or ri.get("points")
+                   or ri.get("rankingPoints") or o.get("totalPoints"))
+            if isinstance(name, str):
+                try:
+                    found.append((name, float(pts)))
+                except (TypeError, ValueError):
+                    pass
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(obj)
+    return found
+
+
+def fetch_fifa_points(timeout: int = 15):
+    """Trae el ranking FIFA en vivo. Devuelve (puntos_por_equipo, fuente).
+
+    Intenta el JSON de inside.fifa.com y mapea los nombres a las claves internas.
+    Si no logra al menos 30 de los 48 equipos (o falla la red), cae al snapshot.
+    """
+    for url in FIFA_RANKING_URLS:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            raw = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+            out: dict[str, float] = {}
+            for name, pts in _find_ranking_items(raw):
+                team = _resolve_fifa_name(name)
+                if team and team in TEAMS and team not in out and pts > 0:
+                    out[team] = pts
+            if len(out) >= 30:
+                # Completa los que falten con el snapshot (aporte no neutro).
+                for t, v in FIFA_POINTS.items():
+                    out.setdefault(t, v)
+                return out, "en vivo"
+        except Exception:
+            continue
+    return dict(FIFA_POINTS), "snapshot"
 
 
 def _zscores(values: dict[str, float]) -> dict[str, float]:
@@ -142,18 +227,21 @@ def form_from_rows(rows: list[list[str]]) -> dict[str, float]:
 
 def build_strength(elos: dict[str, int],
                    rows: list[list[str]] | None = None,
-                   weights: dict[str, float] | None = None):
+                   weights: dict[str, float] | None = None,
+                   fifa_points: dict[str, float] | None = None):
     """Combina todas las fuentes en un Elo efectivo por equipo.
 
-    Devuelve (effective_elo, diagnostico) donde 'diagnostico' indica qué fuentes
-    aportaron datos y a cuántos equipos.
+    'fifa_points' permite inyectar el ranking FIFA en vivo; si es None se usa el
+    snapshot FIFA_POINTS. Devuelve (effective_elo, diagnostico) donde 'diagnostico'
+    indica qué fuentes aportaron datos y a cuántos equipos.
     """
     weights = weights or DEFAULT_WEIGHTS
     form = form_from_rows(rows or [])
+    fifa = fifa_points or FIFA_POINTS
 
     raw_sources = {
         "elo": elos,
-        "fifa": FIFA_POINTS,
+        "fifa": fifa,
         "value": MARKET_VALUE,
         "form": form,
     }
@@ -178,7 +266,7 @@ def build_strength(elos: dict[str, int],
 
     diag = {
         "elo": len([t for t in ALL_TEAMS if t in elos]),
-        "fifa": len([t for t in ALL_TEAMS if t in FIFA_POINTS]),
+        "fifa": len([t for t in ALL_TEAMS if t in fifa]),
         "value": len([t for t in ALL_TEAMS if t in MARKET_VALUE]),
         "form": len(form),
     }

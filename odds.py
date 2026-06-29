@@ -139,6 +139,88 @@ def fetch_champion_odds(api_key: str, timeout: int = 15):
     return dict(CHAMPION_ODDS_SNAPSHOT), "snapshot"
 
 
+def _devig_3way(dec_home: float | None, dec_draw: float | None,
+                dec_away: float | None):
+    """Cuotas decimales 1-X-2 -> probabilidades sin margen (suman 1)."""
+    raw = {"home": 1.0 / dec_home if dec_home and dec_home > 1 else None,
+           "draw": 1.0 / dec_draw if dec_draw and dec_draw > 1 else None,
+           "away": 1.0 / dec_away if dec_away and dec_away > 1 else None}
+    present = {k: v for k, v in raw.items() if v is not None}
+    if len(present) < 2:
+        return None
+    total = sum(present.values())
+    return {k: present.get(k, 0.0) / total for k in ("home", "draw", "away")}
+
+
+def fetch_match_odds(api_key: str, timeout: int = 15):
+    """Trae los PRÓXIMOS partidos del Mundial con cuotas 1-X-2 (mercado h2h).
+
+    Durante el torneo, the-odds-api expone cada partido como un evento con sus
+    dos equipos y las cuotas de las casas; así obtenemos los cruces REALES (p. ej.
+    la ronda de 32 una vez terminados los grupos) sin tener que cargarlos a mano.
+
+    Devuelve (lista_de_partidos, fuente). Cada partido es un dict:
+        {'home', 'away', 'commence_time',
+         'p_home', 'p_draw', 'p_away'}   (probabilidades de mercado, sin margen)
+    Equipos no reconocidos o sin cuota h2h se omiten. Sin key o ante fallo,
+    devuelve ([], fuente) y la app cae al cuadro simulado.
+    """
+    if not api_key:
+        return [], "sin key"
+    base = "https://api.the-odds-api.com/v4"
+    try:
+        url = f"{base}/sports/?apiKey={urllib.parse.quote(api_key)}"
+        sports = json.loads(urllib.request.urlopen(url, timeout=timeout).read())
+        keys = [s["key"] for s in sports
+                if s.get("group") == "Soccer" and "world_cup" in s["key"].lower()]
+        # Para partidos queremos las claves de torneo (no las 'winner'/outright).
+        keys.sort(key=lambda k: ("winner" in k, k))
+        for sport in keys:
+            q = urllib.parse.urlencode({
+                "apiKey": api_key, "regions": "us,uk,eu",
+                "markets": "h2h", "oddsFormat": "decimal",
+            })
+            data = json.loads(urllib.request.urlopen(
+                f"{base}/sports/{sport}/odds/?{q}", timeout=timeout).read())
+            matches = []
+            for event in data:
+                home = match_team(event.get("home_team", ""))
+                away = match_team(event.get("away_team", ""))
+                if not home or not away or home == away:
+                    continue
+                acc = {"home": [], "draw": [], "away": []}
+                for bk in event.get("bookmakers", []):
+                    for mk in bk.get("markets", []):
+                        if mk.get("key") != "h2h":
+                            continue
+                        for oc in mk.get("outcomes", []):
+                            name, price = oc.get("name", ""), oc.get("price")
+                            if not price or price <= 1:
+                                continue
+                            if name == event.get("home_team"):
+                                acc["home"].append(float(price))
+                            elif name == event.get("away_team"):
+                                acc["away"].append(float(price))
+                            elif name.strip().lower() in ("draw", "tie", "empate"):
+                                acc["draw"].append(float(price))
+                avg = {k: (sum(v) / len(v) if v else None) for k, v in acc.items()}
+                probs = _devig_3way(avg["home"], avg["draw"], avg["away"])
+                if not probs:
+                    continue
+                matches.append({
+                    "home": home, "away": away,
+                    "commence_time": event.get("commence_time", ""),
+                    "p_home": probs["home"], "p_draw": probs["draw"],
+                    "p_away": probs["away"],
+                })
+            if matches:
+                matches.sort(key=lambda m: m["commence_time"])
+                return matches, "en vivo"
+    except Exception:
+        pass
+    return [], "n/d"
+
+
 def implied_probs(odds: dict[str, float]) -> dict[str, float]:
     """Cuotas decimales -> probabilidades implícitas (sin margen), suma 1.
 

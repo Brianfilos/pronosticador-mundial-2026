@@ -82,6 +82,44 @@ TEAMS: dict[str, dict] = {
 # Países anfitriones: juegan "en casa" => pequeña ventaja de localía.
 HOSTS = {"México", "Estados Unidos", "Canadá"}
 
+# ---------------------------------------------------------------------------
+# Ronda de 32 REAL (16 cruces que salen de la fase de grupos).
+# Déjala vacía para que la app use el cuadro más probable de la simulación.
+# Pon los 16 cruces ORDENADOS de arriba a abajo del cuadro: primero la MITAD
+# IZQUIERDA (8) y luego la DERECHA (8). Se emparejan adyacentes (1-2, 3-4, …)
+# para reproducir el árbol tal cual se dibuja. Nombres EXACTOS de TEAMS.
+#     REAL_R32 = [
+#         ("Alemania", "Paraguay"),   # arriba-izquierda
+#         ("Francia", "Suecia"),
+#         ...                          # 16 en total (8 izquierda + 8 derecha)
+#     ]
+REAL_R32: list[tuple[str, str]] = [
+    # --- Mitad izquierda (arriba -> abajo) ---
+    ("Alemania", "Paraguay"),
+    ("Francia", "Suecia"),
+    ("Sudáfrica", "Canadá"),
+    ("Países Bajos", "Marruecos"),
+    ("Portugal", "Croacia"),
+    ("España", "Austria"),
+    ("Estados Unidos", "Bosnia y Herzegovina"),
+    ("Bélgica", "Senegal"),
+    # --- Mitad derecha (arriba -> abajo) ---
+    ("Brasil", "Japón"),
+    ("Costa de Marfil", "Noruega"),
+    ("México", "Ecuador"),
+    ("Inglaterra", "RD del Congo"),
+    ("Argentina", "Cabo Verde"),
+    ("Australia", "Egipto"),
+    ("Suiza", "Argelia"),
+    ("Colombia", "Ghana"),
+]
+
+# Resultados YA jugados de la eliminatoria: fija el ganador real de un cruce
+# (gane quien gane en el modelo). Clave = par de equipos, valor = ganador.
+REAL_RESULTS: dict[frozenset, str] = {
+    frozenset(("Sudáfrica", "Canadá")): "Canadá",  # 1-0
+}
+
 # Grupos: letra -> lista de equipos
 GROUPS: dict[str, list[str]] = {}
 for _name, _info in TEAMS.items():
